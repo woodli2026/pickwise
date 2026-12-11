@@ -44,7 +44,23 @@ PROFILES = {
 
 DEFAULT_PLATFORM_WEIGHTS = {"京东": 0.30, "淘宝": 0.30, "拼多多": 0.20, "抖音": 0.20}
 
-BLOCKED_CATEGORY_TOKENS = ["处方药", "医疗器械", "贷款", "理财", "保险", "投资产品"]
+RESTRICTED_CATEGORY_TOKENS = [
+    "处方药", "非处方药", "药品", "医用", "医疗器械", "血糖仪", "血压计", "胰岛素", "疫苗",
+    "贷款", "放贷", "借贷", "理财", "保险", "基金", "股票", "证券", "期货", "投资产品",
+]
+RESTRICTED_CATEGORY_EXEMPTIONS = ["保险丝", "保险箱", "保险柜", "保险杠"]
+
+
+def restricted_category_hits(text):
+    """Return restricted-category tokens found in text, ignoring exempt terms.
+
+    The exempt list keeps everyday goods such as 保险丝 (fuse) or 保险箱 (safe)
+    from being misclassified by the substring token 保险.
+    """
+    normalized = str(text or "")
+    for exempt in RESTRICTED_CATEGORY_EXEMPTIONS:
+        normalized = normalized.replace(exempt, "")
+    return [token for token in RESTRICTED_CATEGORY_TOKENS if token in normalized]
 
 CERT_REQUIREMENTS = {
     "digital": ["CCC"],
@@ -121,6 +137,17 @@ def as_int(value, default=1):
         return default
     n = int(v)
     return n if n >= 1 else default
+
+
+def flag_list(value):
+    """Normalise riskFlags to a list, so a bare string is one item, not chars."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        return [item for item in value]
+    return [value]
 
 
 DEFAULT_SHORTLIST_SIZE = 10
@@ -230,13 +257,51 @@ def normalize_unit(unit):
     return low or None
 
 
+CN_NUM_CHARS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+                "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+CN_UNIT_CHARS = {"十": 10, "百": 100, "千": 1000}
+
+
+def cn_numeral_to_arabic(text):
+    """Convert runs of Chinese numerals (十/百/千) to Arabic digits.
+
+    Handles common quantity words such as 十(10)、二十(20)、十二(12)、
+    一百二十三(123). Unrecognised characters are left untouched.
+    """
+    def convert(run):
+        section = 0
+        number = 0
+        for ch in run:
+            if ch in CN_NUM_CHARS:
+                number = CN_NUM_CHARS[ch]
+            elif ch in CN_UNIT_CHARS:
+                unit = CN_UNIT_CHARS[ch]
+                section += (number if number else 1) * unit
+                number = 0
+        return str(section + number)
+
+    out = []
+    run = []
+    for ch in text:
+        if ch in CN_NUM_CHARS or ch in CN_UNIT_CHARS:
+            run.append(ch)
+        else:
+            if run:
+                out.append(convert(run))
+                run = []
+            out.append(ch)
+    if run:
+        out.append(convert(run))
+    return "".join(out)
+
+
 def parse_spec(spec, explicit_qty=None, explicit_unit=None):
     if explicit_qty is not None and explicit_unit:
         q = num(explicit_qty, None)
         u = normalize_unit(explicit_unit)
         if q and q > 0 and u:
             return q, u
-    s = str(spec or "").strip().translate(CN_DIGITS).replace(" ", "")
+    s = cn_numeral_to_arabic(str(spec or "").strip()).translate(CN_DIGITS).replace(" ", "")
     if not s:
         return None, None
 
@@ -422,7 +487,7 @@ def score_quality(offer, category):
     channel = seller_map.get(auth, seller_map.get(seller_type, 0))
     rr = num(offer.get("returnRate"), None)
     return_score = max(0.0, min(1.0, 1 - (rr / 0.15 if rr is not None else 0.5))) * 30
-    penalty = 10 * sum(1 for f in (offer.get("riskFlags") or [])
+    penalty = 10 * sum(1 for f in flag_list(offer.get("riskFlags"))
                        if str(f) in ("临期", "拆机", "二手", "非同款"))
     return max(0.0, min(100.0, cert_score + channel + return_score - penalty))
 
@@ -511,7 +576,7 @@ def score_risk(offer, flags):
     for code, cost in deductions.items():
         if code in codes:
             value -= cost
-    for flag in offer.get("riskFlags") or []:
+    for flag in flag_list(offer.get("riskFlags")):
         value -= 8
     return max(0.0, min(100.0, value))
 
@@ -574,29 +639,38 @@ def as_list(value):
     return [part.strip() for part in re.split(r"[\n;；]+", text) if part.strip()]
 
 
+def sanitize_text(value, limit=500):
+    """Strip control chars and truncate untrusted text before it reaches output."""
+    text = str(value if value is not None else "")
+    text = "".join(ch for ch in text if ch >= " " or ch in "\n\t")
+    return text.strip()[:limit]
+
+
 def normalize_review_source(raw):
     if not isinstance(raw, dict):
         return None
     url = str(raw.get("url") or "").strip()
+    if not (url.startswith("http://") or url.startswith("https://")):
+        url = ""
     published = parse_date(raw.get("publishedAt"))
     grade = str(raw.get("grade") or "D").strip().upper()
     if grade not in SOURCE_GRADE_WEIGHT:
         grade = "D"
     return {
-        "site": str(raw.get("site") or "未注明来源"),
-        "title": str(raw.get("title") or "未注明标题"),
+        "site": sanitize_text(raw.get("site"), 80) or "未注明来源",
+        "title": sanitize_text(raw.get("title"), 200) or "未注明标题",
         "url": url,
         "publishedAt": str(published) if published else None,
-        "author": str(raw.get("author") or ""),
-        "sourceType": str(raw.get("sourceType") or "长期使用"),
+        "author": sanitize_text(raw.get("author"), 80),
+        "sourceType": sanitize_text(raw.get("sourceType"), 40) or "长期使用",
         "grade": grade,
         "upvotes": int(max(0, num(raw.get("upvotes"), 0) or 0)),
         "comments": int(max(0, num(raw.get("comments"), 0) or 0)),
-        "keyConclusion": str(raw.get("keyConclusion") or ""),
-        "pros": as_list(raw.get("pros")),
-        "cons": as_list(raw.get("cons")),
-        "recommendedFor": as_list(raw.get("recommendedFor")),
-        "notRecommendedFor": as_list(raw.get("notRecommendedFor")),
+        "keyConclusion": sanitize_text(raw.get("keyConclusion"), 500),
+        "pros": [sanitize_text(x, 200) for x in as_list(raw.get("pros"))],
+        "cons": [sanitize_text(x, 200) for x in as_list(raw.get("cons"))],
+        "recommendedFor": [sanitize_text(x, 200) for x in as_list(raw.get("recommendedFor"))],
+        "notRecommendedFor": [sanitize_text(x, 200) for x in as_list(raw.get("notRecommendedFor"))],
     }
 
 
@@ -687,6 +761,9 @@ def prepare_offer(raw, as_of, lcc_cfg, category):
     if isinstance(lcc_cfg, dict) and lcc_cfg.get("enabled"):
         years = max(1, as_int(lcc_cfg.get("years"), 3))
         rate = num(lcc_cfg.get("discountRate"), 0) or 0
+        if rate <= -1.0 or rate > 2.0:
+            flag("LCC_RATE_INVALID", "贴现率需在 (-1, 2] 区间，已按 0 处理")
+            rate = 0.0
         annual = sum(num(lcc_cfg.get(k), 0) or 0 for k in
                      ("energyPerYear", "maintenancePerYear", "consumablesPerYear"))
         pv = sum(annual / ((1 + rate) ** n) for n in range(1, years + 1))
@@ -697,7 +774,7 @@ def prepare_offer(raw, as_of, lcc_cfg, category):
     unit_price = effective / (qty * need) if qty and qty > 0 else None
     unit_lcc = lcc_value / (qty * need) if lcc_value is not None and qty and qty > 0 else None
 
-    for text_flag in raw.get("riskFlags") or []:
+    for text_flag in flag_list(raw.get("riskFlags")):
         t = str(text_flag)
         if "定金" in t or "预售" in t:
             flag("PREORDER_DEPOSIT", "预售价不是到手价")
@@ -921,12 +998,15 @@ def build_summary(eligible, rows, weights, sens):
     topsis_top = max(eligible, key=lambda r: r.get("topsis", 0))
     price_top = min(eligible, key=lambda r: (r["unitPrice"] if r["unitPrice"] is not None else r["effectivePrice"]))
     quality_top = max(eligible, key=lambda r: r["scores"]["quality"])
+    top_evidence = ranked[0].get("reviewEvidence") or {}
+    low_evidence = top_evidence.get("level") in ("无", "低")
     return {
         "bestOverall": ranked[0]["id"],
         "bestPlatform": ranked[0]["platform"],
         "bestPrice": price_top["id"],
         "bestQuality": quality_top["id"],
-        "tentative": ranked[0]["evidenceConfidence"] < 60 or not sens["stable"],
+        "tentative": ranked[0]["evidenceConfidence"] < 60 or not sens["stable"] or low_evidence,
+        "lowReviewEvidence": low_evidence,
         "methodDisagreement": topsis_top["id"] != ranked[0]["id"],
         "topsisTop": topsis_top["id"],
         "note": "价格分使用可比组最低单位价；销量高不能抵消质量或风险问题",
@@ -991,6 +1071,8 @@ def conclusion_paragraphs(result):
 
     caveats = ["最后提醒一句：价格随时会变，上面是 %s 的参考价，下单前一定以平台页面和最终结算价为准。"
                % result["asOf"]]
+    if summary.get("lowReviewEvidence"):
+        caveats.append("而且排名第一的商品评测证据不足（无或低等级），只能先当候选，下单前务必自行核对评测与口碑。")
     if summary.get("methodDisagreement"):
         caveats.append("另外，加权总分和另一种算法（TOPSIS）排第一的不一样，说明领先得不算特别稳，别只盯着第一名。")
     if not summary.get("sensitivity", {}).get("stable", True):
@@ -1535,10 +1617,16 @@ def main():
         profile = category
     as_of = parse_date(args.as_of or payload.get("asOf")) or dt.date.today()
 
-    blocked_tokens = [t for t in BLOCKED_CATEGORY_TOKENS
-                      if t in item or t in category or t in str(payload.get("category") or "")]
+    restricted_scope = " ".join([
+        item,
+        str(category or ""),
+        str(payload.get("category") or ""),
+        " ".join(str(o.get("title") or "") + " " + str(o.get("spec") or "")
+                 for o in payload.get("offers", []) if isinstance(o, dict)),
+    ])
+    blocked_tokens = restricted_category_hits(restricted_scope)
     if blocked_tokens:
-        print("ERROR: restricted category detected: %s" % ", ".join(blocked_tokens), file=sys.stderr)
+        print("ERROR: 检测到受监管品类（%s），本 skill 不支持比价，已终止。" % "、".join(blocked_tokens), file=sys.stderr)
         return 2
 
     custom_weights = None

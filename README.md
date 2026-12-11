@@ -7,6 +7,7 @@
 ```text
 procurement-price-compare/
 ├── SKILL.md                        # 入口：触发描述、硬规则、工作流、资源路由、校验清单
+├── CHANGELOG.md                    # 版本变更记录
 ├── agents/openai.yaml              # 可选：OpenAI/类 Agent 的触发与调用策略
 ├── evals/evals.json                # 评测用例
 ├── references/                     # 规则与依据（按需懒加载，省 token）
@@ -16,7 +17,9 @@ procurement-price-compare/
 │   ├── D_平台陷阱与时机.md
 │   └── E_评测资料源与引用规范.md
 ├── templates/                      # 输入模板、采集清单、报告模板
-└── scripts/compare_offers.py       # 纯标准库，确定性评分脚本
+└── scripts/
+    ├── compare_offers.py           # 纯标准库，确定性评分脚本
+    └── run_evals.py                # 确定性自测（python scripts/run_evals.py）
 ```
 
 ## 二、安装到其他 Agent
@@ -47,6 +50,12 @@ python scripts/compare_offers.py --data input.json --format json --out result.js
 | `--reputation-method wilson\|bayes` | 口碑算法：Wilson 下界 / 贝叶斯均值 |
 | `--lcc` | 启用全生命周期成本 |
 
+### 测试
+
+```bash
+python scripts/run_evals.py   # 13 项确定性断言，exit 0 即通过
+```
+
 ## 四、选品算法要点
 
 1. **门槛层**：规格、单位、购买门槛、优惠确权、时点、异常低价、同款一致，任一不过先降级或排除。
@@ -71,4 +80,8 @@ python scripts/compare_offers.py --data input.json --format json --out result.js
 
 ## 六、维护
 
-改算法或规则时，先改本独立版（单一来源），再同步覆盖到专家内嵌目录 `plugins/marketplaces/my-experts/plugins/procurement-advisor/skills/procurement-price-compare/`，避免两处漂移。
+本仓库为开发主仓（单一来源）。改算法或规则后：
+
+1. 改本目录，跑 `python scripts/run_evals.py` 确认通过；
+2. 提交并打 tag 推送到 GitHub；
+3. 同步覆盖到两处运行态：`~/.workbuddy/skills/procurement-price-compare/` 与专家内嵌目录 `plugins/marketplaces/my-experts/plugins/procurement-advisor/skills/procurement-price-compare/`，避免漂移。
