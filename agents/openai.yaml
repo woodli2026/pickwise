@@ -1,0 +1,7 @@
+interface:
+  display_name: "专业采购比价决策"
+  short_description: "跨平台采购比价与多准则选品：统一口径、到手价与单位价、证据置信度和加权排名"
+  default_prompt: "Use $procurement-price-compare to compare cross-platform offers with comparability gates and weighted ranking."
+
+policy:
+  allow_implicit_invocation: true

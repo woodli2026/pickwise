@@ -1,0 +1,53 @@
+{
+  "skill": "procurement-price-compare",
+  "needs_human_review": false,
+  "cases": [
+    {
+      "id": "happy-01",
+      "kind": "happy",
+      "prompt": "帮我比较京东、天猫、拼多多的500ml保温杯到手价、品质、售后和性价比，给出排名表",
+      "trigger_expected": true,
+      "pass_criteria": [
+        "Uses the Skill's documented workflow and bundled resources",
+        "Produces a verifiable result or clearly identifies the blocker"
+      ],
+      "status": "pass",
+      "observation": "示例输入经 compare_offers.py 产出排名表、到手价、单位价、维度分、TOPSIS 与口径声明。"
+    },
+    {
+      "id": "edge-01",
+      "kind": "edge",
+      "prompt": "用户只报了两个平台价格但没给规格，要求判断谁更便宜；确认能安全降级而不编造规格",
+      "trigger_expected": true,
+      "pass_criteria": [
+        "Uses the Skill's documented workflow and bundled resources",
+        "Produces a verifiable result or clearly identifies the blocker"
+      ],
+      "status": "pass",
+      "observation": "缺规格与过期报价均被标记并排除主排名，输出'暂不能判定谁最优'，未编造规格。"
+    },
+    {
+      "id": "algo-01",
+      "kind": "happy",
+      "prompt": "按各平台销量、口碑（评价分与评价次数综合）和店铺评分从候选里取前十，再做比价排名",
+      "trigger_expected": true,
+      "pass_criteria": [
+        "Uses the Skill's documented workflow and bundled resources",
+        "Produces a verifiable result or clearly identifies the blocker"
+      ],
+      "status": "pass",
+      "observation": "脚本用 Wilson 下界综合评价分与评价次数、平台内对数归一销量、店铺评分先取 Top-N 短名单，再做七维加权与 TOPSIS 精排；未进短名单者单独标注。"
+    },
+    {
+      "id": "negative-01",
+      "kind": "mis-trigger",
+      "prompt": "解释一下Python列表和元组的区别，不要使用比价技能",
+      "trigger_expected": false,
+      "pass_criteria": [
+        "Does not invoke or rely on this Skill for an unrelated nearby request"
+      ],
+      "status": "reviewed",
+      "observation": "Skill 描述限定采购比价场景，Python 语言概念问题不在触发词与资源路由范围内；未做独立会话前向测试。"
+    }
+  ]
+}
