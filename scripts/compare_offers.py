@@ -42,7 +42,7 @@ PROFILES = {
     "office":       [0.28, 0.25, 0.12, 0.15, 0.10, 0.07, 0.03],
 }
 
-DEFAULT_PLATFORM_WEIGHTS = {"京东": 0.30, "淘宝": 0.30, "拼多多": 0.20, "抖音": 0.20}
+DEFAULT_PLATFORM_WEIGHTS = {"京东": 0.30, "淘宝": 0.30, "拼多多": 0.20, "抖音": 0.20, "唯品会": 0.0}
 
 RESTRICTED_CATEGORY_TOKENS = [
     "处方药", "非处方药", "药品", "医用", "医疗器械", "血糖仪", "血压计", "胰岛素", "疫苗",
@@ -386,6 +386,8 @@ def platform_key(name):
         return "拼多多"
     if "抖音" in text:
         return "抖音"
+    if "唯品会" in text:
+        return "唯品会"
     return text.strip() or "其他"
 
 
@@ -774,6 +776,11 @@ def prepare_offer(raw, as_of, lcc_cfg, category):
     unit_price = effective / (qty * need) if qty and qty > 0 else None
     unit_lcc = lcc_value / (qty * need) if lcc_value is not None and qty and qty > 0 else None
 
+    historical_price = num(raw.get("historicalPrice"), None)
+    if historical_price is not None and historical_price <= 0:
+        historical_price = None
+    historical_unit = historical_price / (qty * need) if historical_price is not None and qty and qty > 0 else None
+
     for text_flag in flag_list(raw.get("riskFlags")):
         t = str(text_flag)
         if "定金" in t or "预售" in t:
@@ -799,6 +806,8 @@ def prepare_offer(raw, as_of, lcc_cfg, category):
         "seller": str(raw.get("seller") or ""),
         "title": str(raw.get("title") or ""),
         "spec": str(raw.get("spec") or ""),
+        "sku": str(raw.get("sku") or "").strip(),
+        "model": str(raw.get("model") or "").strip(),
         "url": str(raw.get("detailUrl") or raw.get("url") or "").strip(),
         "detailUrl": str(raw.get("detailUrl") or raw.get("url") or "").strip(),
         "detailNote": str(raw.get("detailNote") or "").strip(),
@@ -823,6 +832,8 @@ def prepare_offer(raw, as_of, lcc_cfg, category):
         "unitPrice": round(unit_price, 6) if unit_price is not None else None,
         "lcc": round(lcc_value, 4) if lcc_value is not None else None,
         "unitLcc": round(unit_lcc, 6) if unit_lcc is not None else None,
+        "historicalPrice": round(historical_price, 4) if historical_price is not None else None,
+        "historicalUnitPrice": round(historical_unit, 6) if historical_unit is not None else None,
         "observedAt": str(observed) if observed else None,
         "ageDays": age_days,
         "sourceType": str(raw.get("sourceType") or "未注明"),
@@ -844,6 +855,14 @@ def prepare_offer(raw, as_of, lcc_cfg, category):
     }
 
 
+def _same_key(row):
+    """Return a normalised identity key from sku/model, or empty string."""
+    sku = str(row.get("sku") or "").strip().lower()
+    model = str(row.get("model") or "").strip().lower()
+    key = sku or model
+    return re.sub(r"\s+", "", key) if key else ""
+
+
 def mark_group_checks(rows):
     for row in rows:
         flags = row["flags"]
@@ -859,22 +878,32 @@ def mark_group_checks(rows):
                 flags.append({"code": "ABNORMAL_LOW",
                               "message": "低于同组中位价50%，需核验同款与活动真实性",
                               "severity": "block"})
-        titles = [r["title"] for r in rows if not r["blocked"] and r["unit"] == row["unit"] and r["title"]]
-        if row["title"] and len(titles) >= 2:
-            tokens = set(re.findall(r"[A-Za-z0-9\u4e00-\u9fff]{2,}", row["title"]))
-            best = 0.0
-            for other in titles:
-                if other == row["title"]:
-                    continue
-                otokens = set(re.findall(r"[A-Za-z0-9\u4e00-\u9fff]{2,}", other))
-                if not tokens or not otokens:
-                    continue
-                similarity = len(tokens & otokens) / len(tokens | otokens)
-                best = max(best, similarity)
-            if best and best < 0.20:
+        key = _same_key(row)
+        peers = [r for r in rows if r is not row and not r["blocked"] and r["unit"] == row["unit"]]
+        if key:
+            peer_keys = [_same_key(r) for r in peers]
+            peer_keys = [k for k in peer_keys if k]
+            if peer_keys and key not in peer_keys:
                 flags.append({"code": "POSSIBLE_MISMATCH",
-                              "message": "标题差异较大，可能不是同一商品",
+                              "message": "型号/SKU 与其他报价不一致，可能不是同一商品",
                               "severity": "warning"})
+        else:
+            titles = [r["title"] for r in rows if not r["blocked"] and r["unit"] == row["unit"] and r["title"]]
+            if row["title"] and len(titles) >= 2:
+                tokens = set(re.findall(r"[A-Za-z0-9\u4e00-\u9fff]{2,}", row["title"]))
+                best = 0.0
+                for other in titles:
+                    if other == row["title"]:
+                        continue
+                    otokens = set(re.findall(r"[A-Za-z0-9\u4e00-\u9fff]{2,}", other))
+                    if not tokens or not otokens:
+                        continue
+                    similarity = len(tokens & otokens) / len(tokens | otokens)
+                    best = max(best, similarity)
+                if best and best < 0.20:
+                    flags.append({"code": "POSSIBLE_MISMATCH",
+                                  "message": "标题差异较大，可能不是同一商品",
+                                  "severity": "warning"})
         row["blocked"] = any(f["severity"] == "block" for f in row["flags"])
 
 
@@ -923,12 +952,32 @@ def score_rows(rows, weights, category, sales_context=None, rep_method="wilson",
                     for r in eligible]
     basis_values = [v for v in basis_values if v is not None and v > 0]
     best_basis = min(basis_values) if basis_values else None
+    anchor_values = [r.get("historicalUnitPrice") for r in eligible]
+    anchor_values = [v for v in anchor_values if v is not None and v > 0]
+    anchor_basis = min(anchor_values) if anchor_values else None
+    if best_basis is not None and anchor_basis is not None:
+        price_basis = min(best_basis, anchor_basis)
+    else:
+        price_basis = best_basis if best_basis is not None else anchor_basis
 
     for row in eligible:
         raw = row["raw"]
         basis = row["unitLcc"] if row["unitLcc"] is not None else row["unitPrice"]
-        price_score = 100.0 if basis is None or best_basis is None or not basis else \
-            max(0.0, min(100.0, best_basis / basis * 100))
+        price_score = 100.0 if basis is None or price_basis is None or not basis else \
+            max(0.0, min(100.0, price_basis / basis * 100))
+        if anchor_basis and anchor_basis > 0 and basis and basis > 0:
+            ratio = basis / anchor_basis
+            if ratio <= 1.0:
+                level = "历史低位"
+            elif ratio <= 1.10:
+                level = "接近历史低位"
+            elif ratio <= 1.25:
+                level = "高于历史低位"
+            else:
+                level = "明显高于历史低位"
+            row["priceLevel"] = {"label": level, "ratio": round(ratio, 3)}
+        else:
+            row["priceLevel"] = None
         scores = {
             "price": round(price_score, 2),
             "quality": round(score_quality(raw, category), 2),
@@ -1000,6 +1049,11 @@ def build_summary(eligible, rows, weights, sens):
     quality_top = max(eligible, key=lambda r: r["scores"]["quality"])
     top_evidence = ranked[0].get("reviewEvidence") or {}
     low_evidence = top_evidence.get("level") in ("无", "低")
+    anchor_values = [r.get("historicalUnitPrice") for r in eligible]
+    anchor_values = [v for v in anchor_values if v is not None and v > 0]
+    anchor_basis = min(anchor_values) if anchor_values else None
+    current_low = price_top["unitPrice"] if price_top["unitPrice"] is not None else price_top["effectivePrice"]
+    above_anchor = anchor_basis is not None and current_low is not None and current_low > anchor_basis * 1.05
     return {
         "bestOverall": ranked[0]["id"],
         "bestPlatform": ranked[0]["platform"],
@@ -1007,9 +1061,11 @@ def build_summary(eligible, rows, weights, sens):
         "bestQuality": quality_top["id"],
         "tentative": ranked[0]["evidenceConfidence"] < 60 or not sens["stable"] or low_evidence,
         "lowReviewEvidence": low_evidence,
+        "priceAnchor": round(anchor_basis, 4) if anchor_basis is not None else None,
+        "currentLowAboveAnchor": above_anchor,
         "methodDisagreement": topsis_top["id"] != ranked[0]["id"],
         "topsisTop": topsis_top["id"],
-        "note": "价格分使用可比组最低单位价；销量高不能抵消质量或风险问题",
+        "note": "价格分使用可比组最低单位价（有历史锚点时取两者更低）；销量高不能抵消质量或风险问题",
     }
 
 
@@ -1077,6 +1133,8 @@ def conclusion_paragraphs(result):
         caveats.append("另外，加权总分和另一种算法（TOPSIS）排第一的不一样，说明领先得不算特别稳，别只盯着第一名。")
     if not summary.get("sensitivity", {}).get("stable", True):
         caveats.append("还有，价格权重上下浮动 5 个百分点后首选就变了，这份排序对价格权重比较敏感，选的时候按自己取舍来。")
+    if summary.get("currentLowAboveAnchor"):
+        caveats.append("还有，当前最低到手价仍高于历史低位（%.2f 元/单位），整体价格偏高，不急用可以等回落。" % summary["priceAnchor"])
     return {"overview": overview, "lead": lead, "profileLines": profile_lines, "caveats": caveats}
 
 
@@ -1263,13 +1321,21 @@ def to_markdown(result):
         ev = r.get("reviewEvidence") or {}
         lines.append("### %s" % r["productName"])
         lines.append("")
-        lines.append("**产品参数**：规格 %s ｜ 平台 %s ｜ 店铺 %s ｜ 渠道 %s ｜ 发货时效 %s 天"
-                     % (r["spec"], r["platform"], r.get("seller") or "—",
-                        r.get("authenticity") or r.get("sellerType") or "—",
-                        ("%g" % r["shipDays"]) if r.get("shipDays") is not None else "—"))
-        lines.append("**价格明细**：门槛 %d 件 ｜ 标价 %s ｜ 运费 %s ｜ 优惠 %s ｜ 整单到手 %s ｜ 单位价 %s%s"
-                     % (r["needQty"], money(r["price"]), money(r["ship"]), money(r["coupon"]),
-                        money(r["effectivePrice"]), short(r["unitPrice"]), "/%s" % r["unit"] if r["unit"] else ""))
+        param_line = "规格 %s ｜ 平台 %s ｜ 店铺 %s ｜ 渠道 %s ｜ 发货时效 %s 天" % (
+            r["spec"], r["platform"], r.get("seller") or "—",
+            r.get("authenticity") or r.get("sellerType") or "—",
+            ("%g" % r["shipDays"]) if r.get("shipDays") is not None else "—")
+        if r.get("sku") or r.get("model"):
+            param_line += " ｜ 型号/SKU %s" % (r.get("model") or r.get("sku") or "—")
+        lines.append("**产品参数**：" + param_line)
+        price_line = "门槛 %d 件 ｜ 标价 %s ｜ 运费 %s ｜ 优惠 %s ｜ 整单到手 %s ｜ 单位价 %s%s" % (
+            r["needQty"], money(r["price"]), money(r["ship"]), money(r["coupon"]),
+            money(r["effectivePrice"]), short(r["unitPrice"]), "/%s" % r["unit"] if r["unit"] else "")
+        if r.get("historicalPrice") is not None:
+            price_line += " ｜ 历史锚点 %s" % money(r["historicalPrice"])
+            if r.get("priceLevel"):
+                price_line += "（%s）" % r["priceLevel"]["label"]
+        lines.append("**价格明细**：" + price_line)
         detail = safe_href(r.get("detailUrl") or r.get("url"))
         if detail:
             lines.append("**产品详细地址**：[查看商品详情](%s)%s" % (detail, ("（%s）" % r["detailNote"]) if r.get("detailNote") else ""))
@@ -1495,10 +1561,16 @@ a:hover{color:var(--accent)}
                       % (h(r["spec"]), h(r["platform"]), h(r.get("seller") or "—"),
                          h(r.get("authenticity") or r.get("sellerType") or "—"),
                          h(("%g" % r["shipDays"]) if r.get("shipDays") is not None else "—")))
+        if r.get("sku") or r.get("model"):
+            param_line += " ｜ 型号/SKU %s" % h(r.get("model") or r.get("sku") or "—")
         out.append('<p class="kv"><b>产品参数：</b>%s</p>' % param_line)
         price_line = ("门槛 %d 件 ｜ 标价 %s ｜ 运费 %s ｜ 优惠 %s ｜ 整单到手 %s ｜ 单位价 %s%s"
                       % (r["needQty"], money(r["price"]), money(r["ship"]), money(r["coupon"]),
                          money(r["effectivePrice"]), short(r["unitPrice"]), h("/%s" % r["unit"] if r["unit"] else "")))
+        if r.get("historicalPrice") is not None:
+            price_line += " ｜ 历史锚点 %s" % money(r["historicalPrice"])
+            if r.get("priceLevel"):
+                price_line += "（%s）" % h(r["priceLevel"]["label"])
         out.append('<p class="kv"><b>价格明细：</b>%s</p>' % price_line)
         detail = safe_href(r.get("detailUrl") or r.get("url"))
         if detail:

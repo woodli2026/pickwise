@@ -118,6 +118,52 @@ p2 = run(["--format", "json"], data2)
 check("受监管品类拒绝", p2.returncode == 2 and "受监管品类" in p2.stderr,
       "rc=%d stderr=%s" % (p2.returncode, p2.stderr[:120]))
 
+# 8. 唯品会平台识别与权重
+check("platform_key 唯品会", mod.platform_key("唯品会自营") == "唯品会")
+w, _ = mod.resolve_platform_weights({"唯品会": 0.20})
+check("resolve_platform_weights 唯品会", "唯品会" in w and w["唯品会"] > 0, "weights=%r" % w)
+
+# 9. 历史价锚点：解析为整单到手价 + 单位价，并压低价格分、输出价格水位
+raw_hist = {"platform": "京东", "price": 129, "ship": 0, "coupon": 10,
+            "couponCondition": "无门槛", "spec": "500ml", "needQty": 1,
+            "historicalPrice": 99, "observedAt": "2026-12-11"}
+row_hist = mod.prepare_offer(raw_hist, mod.parse_date("2026-12-11"), {}, "daily")
+check("prepare_offer historicalPrice 整单",
+      row_hist["historicalPrice"] == 99.0 and abs(row_hist["historicalUnitPrice"] - 0.198) < 1e-6,
+      "hist=%r unit=%r" % (row_hist["historicalPrice"], row_hist["historicalUnitPrice"]))
+
+
+def mkscore(rid, unit_price, hist_unit):
+    return {"id": rid, "platform": "京东", "blocked": False, "rank": 1,
+            "unitPrice": unit_price, "effectivePrice": unit_price, "unitLcc": None,
+            "historicalPrice": 99.0, "historicalUnitPrice": hist_unit,
+            "raw": {}, "scores": {}, "flags": []}
+
+score_rows = [mkscore("a", 0.238, 0.198), mkscore("b", 0.218, 0.198)]
+mod.score_rows(score_rows, weights, "daily")
+by_id = {r["id"]: r for r in score_rows}
+check("历史价锚点压价分", by_id["b"]["scores"]["price"] < 100,
+      "price=%r" % by_id["b"]["scores"]["price"])
+check("价格水位标签",
+      by_id["b"]["priceLevel"] and by_id["b"]["priceLevel"]["label"] == "高于历史低位",
+      "level=%r" % by_id["b"]["priceLevel"])
+
+# 10. SKU/model 精确同款判定
+def mkflag(rid, sku, title):
+    return {"id": rid, "sku": sku, "model": "", "unit": "个", "spec": "1个",
+            "effectivePrice": 100, "title": title, "blocked": False, "flags": []}
+
+mm_rows = [mkflag("a", "sku-A", "商品A"), mkflag("b", "sku-B", "商品A")]
+mod.mark_group_checks(mm_rows)
+check("SKU 不一致标 POSSIBLE_MISMATCH",
+      all(any(f["code"] == "POSSIBLE_MISMATCH" for f in r["flags"]) for r in mm_rows),
+      "flags=%r" % [r["flags"] for r in mm_rows])
+ok_rows = [mkflag("a", "sku-A", "商品A"), mkflag("b", "sku-A", "商品A")]
+mod.mark_group_checks(ok_rows)
+check("SKU 一致不误报",
+      all(not any(f["code"] == "POSSIBLE_MISMATCH" for f in r["flags"]) for r in ok_rows),
+      "flags=%r" % [r["flags"] for r in ok_rows])
+
 print("")
 print("PASS %d  FAIL %d" % (PASS, FAIL))
 for line in errors:
