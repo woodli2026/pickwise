@@ -45,15 +45,17 @@ python scripts/compare_offers.py --data input.json --format json --out result.js
 |---|---|
 | `--profile balanced\|price_first\|quality_first\|digital\|appliance\|daily\|food\|apparel\|office` | 品类/偏好权重预设 |
 | `--weights '{"price":0.3,...}'` | 覆盖七维权重 |
-| `--platform-weights '{"京东":0.3,...}'` | 覆盖选购平台占比 |
+| `--platform-weights '{"京东":0.3,...}'` | 覆盖选购平台占比（可含唯品会，默认权重 0） |
 | `--shortlist-size 10` | 销量口碑短名单条数（默认 10） |
 | `--reputation-method wilson\|bayes` | 口碑算法：Wilson 下界 / 贝叶斯均值 |
 | `--lcc` | 启用全生命周期成本 |
 
+可选 per-offer 字段：`sku`/`model`（同款精确匹配）、`historicalPrice`（历史最低整单到手价，用于价格锚点与价格水位）。
+
 ### 测试
 
 ```bash
-python scripts/run_evals.py   # 13 项确定性断言，exit 0 即通过
+python scripts/run_evals.py   # 20 项确定性断言，exit 0 即通过
 ```
 
 ## 四、选品算法要点
