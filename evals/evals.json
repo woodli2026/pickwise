@@ -1,5 +1,5 @@
 {
-  "skill": "procurement-price-compare",
+  "skill": "pickwise",
   "needs_human_review": false,
   "cases": [
     {

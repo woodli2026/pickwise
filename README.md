@@ -1,12 +1,12 @@
-# procurement-price-compare
+# pickwise
 
-> 电商同款商品的多报价比价与选品 Skill：输入同款报价，输出可审计的到手价、单位价、七维评分与综合排名。
+> 电商同款商品的选品与多报价比价 Skill：先追问澄清需求，再从评测源选品，最后输出可审计的到手价、单位价、七维评分与综合排名。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.6%2B-blue.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-2.2.1-9cf.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.0.0-9cf.svg)](CHANGELOG.md)
 
-这是一个**独立、可复用**的比价 Skill，不依赖任何专家人设，可被任何支持 `SKILL.md` 协议的 AI Agent（WorkBuddy / CodeBuddy / Claude 等）加载调用。核心计算脚本只用 Python 标准库，无第三方依赖，结果可复现、可审计。
+这是一个**独立、可复用**的选品与比价 Skill，不依赖任何专家人设，可被任何支持 `SKILL.md` 协议的 AI Agent（WorkBuddy / CodeBuddy / Claude 等）加载调用。核心计算脚本只用 Python 标准库，无第三方依赖，结果可复现、可审计。
 
 ---
 
@@ -26,6 +26,8 @@
 
 ## 它做什么
 
+- **需求澄清（Grilling）**：先追问购买目的、适用场景、预算、硬性条件等维度，把模糊需求收敛成可执行选品参数。
+- **选品**：从什么值得买、哔哩哔哩、小红书、知乎筛选候选短名单 + 推荐理由。
 - **口径七查**：规格、单位、购买门槛、优惠确权、数据时点、异常低价、同款一致，任一不过先降级或排除。
 - **短名单 Top-N**：按口碑销量分粗筛，默认前 10 名进入精排。
 - **七维精排**：价格 / 品质 / 口碑销量 / 售后 / 时效 / 风险 / 可持续，加权总分 + TOPSIS 交叉验证 + 敏感性分析。
@@ -156,8 +158,8 @@ python scripts/run_evals.py
 ## 项目结构
 
 ```text
-procurement-price-compare/
-├── SKILL.md                        # 入口：触发描述、硬规则、工作流、资源路由、校验清单
+pickwise/
+├── SKILL.md                        # 入口：触发描述、硬规则、三阶段工作流、资源路由、校验清单
 ├── README.md                       # 本文件
 ├── CHANGELOG.md                    # 版本变更记录
 ├── LICENSE                         # MIT 许可证
@@ -168,7 +170,8 @@ procurement-price-compare/
 │   ├── B_评分与口径规则.md          # 核心：口径七查、七维计分、短名单
 │   ├── C_品类适配库.md
 │   ├── D_平台陷阱与时机.md
-│   └── E_评测资料源与引用规范.md
+│   ├── E_评测资料源与引用规范.md
+│   └── F_选品源与引用规范.md        # 选品阶段：四内容平台分级与短名单
 ├── templates/                      # 输入模板、采集清单、报告模板
 └── scripts/
     ├── compare_offers.py           # 纯标准库，确定性评分脚本
@@ -182,8 +185,8 @@ procurement-price-compare/
 1. 改本目录，跑 `python scripts/run_evals.py` 确认通过；
 2. 提交并打 tag 推送到 GitHub；
 3. 同步覆盖到两处运行态副本：
-   - `~/.workbuddy/skills/procurement-price-compare/`
-   - 专家内嵌目录 `plugins/marketplaces/my-experts/plugins/procurement-advisor/skills/procurement-price-compare/`
+   - `~/.workbuddy/skills/pickwise/`
+   - 专家内嵌目录 `plugins/marketplaces/my-experts/plugins/pickwise/skills/pickwise/`
 
 ## License
 

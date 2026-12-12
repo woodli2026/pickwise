@@ -1,7 +1,7 @@
 interface:
-  display_name: "专业采购比价决策"
-  short_description: "跨平台采购比价与多准则选品：统一口径、到手价与单位价、证据置信度和加权排名"
-  default_prompt: "Use $procurement-price-compare to compare cross-platform offers with comparability gates and weighted ranking."
+  display_name: "Pickwise"
+  short_description: "采购选品与比价：先追问确认需求，再从评测源选品，最后跨平台比价"
+  default_prompt: "Use $pickwise to clarify needs, select products from review platforms, then compare cross-platform offers."
 
 policy:
   allow_implicit_invocation: true
