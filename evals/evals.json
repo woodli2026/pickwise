@@ -84,7 +84,19 @@
         "Considers 抖音/得物 among review sources when selecting"
       ],
       "status": "pending",
-      "observation": "脚本 platform_key 与 DEFAULT_PLATFORM_WEIGHTS 已支持得物；选品源已含抖音、得物，评测源检索已扩展六个内容平台。"
+      "observation": "脚本 platform_key 识别得物为价格平台，比价按六平台全覆盖采集（不按占比）；选品源已含抖音、得物、慢慢买，评测源检索已扩展七个内容/比价源。"
+    },
+    {
+      "id": "coverage-manmanbuy",
+      "kind": "happy",
+      "prompt": "帮我选一款降噪耳机并跨平台比价，选品时参考慢慢买的性价比榜与历史价，比价时用慢慢买核验全网最低与历史低价",
+      "trigger_expected": true,
+      "pass_criteria": [
+        "Uses 慢慢买 as a selection and price-check aid, not as a purchase platform",
+        "Covers all six purchase platforms instead of weighting by market share"
+      ],
+      "status": "pending",
+      "observation": "选品检索源含慢慢买；比价按京东/淘宝/拼多多/抖音/唯品会/得物六平台全覆盖采集，历史最低价写入 historicalPrice 用于价格锚点，不按平台占比采样。"
     },
     {
       "id": "security-01",

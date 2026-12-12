@@ -118,16 +118,10 @@ p2 = run(["--format", "json"], data2)
 check("受监管品类拒绝", p2.returncode == 2 and "受监管品类" in p2.stderr,
       "rc=%d stderr=%s" % (p2.returncode, p2.stderr[:120]))
 
-# 8. 唯品会平台识别与权重
+# 8. 平台识别（唯品会 / 得物）
 check("platform_key 唯品会", mod.platform_key("唯品会自营") == "唯品会")
-w, _ = mod.resolve_platform_weights({"唯品会": 0.20})
-check("resolve_platform_weights 唯品会", "唯品会" in w and w["唯品会"] > 0, "weights=%r" % w)
-
-# 8.1 得物平台识别与权重
 check("platform_key 得物", mod.platform_key("得物 鉴定") == "得物")
 check("platform_key Dewu", mod.platform_key("Dewu") == "得物")
-w2, _ = mod.resolve_platform_weights({"得物": 0.10})
-check("resolve_platform_weights 得物", "得物" in w2 and w2["得物"] > 0, "weights=%r" % w2)
 
 # 9. 历史价锚点：解析为整单到手价 + 单位价，并压低价格分、输出价格水位
 raw_hist = {"platform": "京东", "price": 129, "ship": 0, "coupon": 10,

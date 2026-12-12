@@ -11,13 +11,6 @@
     { "name": "京东", "type": "价格平台", "offerCount": 1, "sourceCount": 0 },
     { "name": "天猫", "type": "价格平台", "offerCount": 1, "sourceCount": 0 }
   ],
-  "platformWeights": {
-    "京东": 0.30,
-    "淘宝": 0.30,
-    "拼多多": 0.20,
-    "抖音": 0.20,
-    "得物": 0.0
-  },
   "lcc": {
     "enabled": false,
     "years": 3,

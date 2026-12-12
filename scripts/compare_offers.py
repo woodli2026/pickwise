@@ -42,7 +42,7 @@ PROFILES = {
     "office":       [0.28, 0.25, 0.12, 0.15, 0.10, 0.07, 0.03],
 }
 
-DEFAULT_PLATFORM_WEIGHTS = {"京东": 0.30, "淘宝": 0.30, "拼多多": 0.20, "抖音": 0.20, "唯品会": 0.0, "得物": 0.0}
+PRICE_PLATFORMS = ["京东", "淘宝", "拼多多", "抖音", "唯品会", "得物"]
 
 RESTRICTED_CATEGORY_TOKENS = [
     "处方药", "非处方药", "药品", "医用", "医疗器械", "血糖仪", "血压计", "胰岛素", "疫苗",
@@ -97,8 +97,6 @@ COUNT_UNITS = {
     "包", "抽", "张", "提", "片", "枚", "卷", "条", "双", "只",
     "个", "支", "盒", "袋", "瓶", "罐", "听", "筒", "箱", "组", "套", "件",
 }
-
-VOLUME_UNITS = {"ml", "g"}
 
 SOURCE_GRADE_WEIGHT = {"A": 1.0, "B": 0.85, "C": 0.70, "D": 0.45, "E": 0.10}
 
@@ -401,38 +399,6 @@ def platform_key(name):
     return text.strip() or "其他"
 
 
-def resolve_platform_weights(custom):
-    weights = dict(DEFAULT_PLATFORM_WEIGHTS)
-    notes = []
-    if isinstance(custom, dict) and custom:
-        for key, value in custom.items():
-            name = platform_key(key)
-            parsed = num(value, None)
-            if name in weights and parsed is not None and parsed >= 0:
-                weights[name] = parsed
-            elif name not in weights:
-                notes.append("忽略非默认平台占比字段：" + str(key))
-    total = sum(weights.values())
-    if total <= 0:
-        weights = dict(DEFAULT_PLATFORM_WEIGHTS)
-        total = 1.0
-        notes.append("平台占比总和非法，已回退默认值")
-    for key in weights:
-        weights[key] = round(weights[key] / total, 6)
-    return weights, notes
-
-
-def build_search_quota(weights, sample_size):
-    """按选购平台占比把目标候选数分配到各平台（最大余数法）。"""
-    total = max(int(sample_size or 10), 1)
-    exact = {name: value * total for name, value in weights.items()}
-    quota = {name: int(value) for name, value in exact.items()}
-    left = total - sum(quota.values())
-    for name, _value in sorted(exact.items(), key=lambda x: (x[1] - int(x[1])), reverse=True)[:max(left, 0)]:
-        quota[name] += 1
-    return {"sampleSize": total, "quota": quota}
-
-
 def build_data_platforms(payload, rows):
     configured = payload.get("dataPlatforms")
     sources = []
@@ -634,10 +600,9 @@ def build_product_name(data):
 
 def product_ref(row):
     url = str(row.get("detailUrl") or row.get("url") or "").strip()
-    name = build_search_name(row)
     if url.startswith("http://") or url.startswith("https://"):
-        return "[原链接](%s)" % url.replace("(", "%28").replace(")", "%29"), name
-    return name, name
+        return "[原链接](%s)" % url.replace("(", "%28").replace(")", "%29")
+    return build_search_name(row)
 
 
 def as_list(value):
@@ -1230,8 +1195,8 @@ DISCLAIMER = (
     "以平台实时页面与最终结算页为准。产品链接仅为用户提供的原始链接，用于复核；"
     "不生成、猜测或推广链接，不代表商业合作或效果背书。产品画像来自公开评测资料摘要，"
     "高赞不等于高质量，定性结论不参与加权总分；本内容不代表最低价承诺，不代购、不代付、"
-    "不参与交易。选购平台占比表示实际从各平台选购商品的比例，并作为搜索采样规则；" 
-    "不参与商品评分，用户可按自身习惯调整。"
+    "不参与交易。比价覆盖京东、淘宝、拼多多、抖音、唯品会、得物六大平台，"
+    "并以慢慢买做全网比价与历史价交叉核验。"
     "本内容由 AI 辅助生成，仅供采购决策参考，涉及安全、医疗或合规事项请另询专业人士。"
 )
 
@@ -1292,7 +1257,7 @@ def to_markdown(result):
     lines.append("|---:|---|---|---:|---:|---|---|---:|---|")
     for r in sorted(eligible, key=lambda x: x["rank"]):
         risks = "；".join(f["message"] for f in r["flags"] if f["severity"] == "warning") or "无"
-        ref, _ = product_ref(r)
+        ref = product_ref(r)
         lines.append("| %d | %s | %s | %.2f | %.3f | %s | %s | %.0f%% | %s |" % (
             r["rank"], r["productName"], ref, r["weightedScore"],
             r.get("topsis") or 0, dim_compact(r), recommendation_reason(r),
@@ -1377,16 +1342,16 @@ def to_markdown(result):
 
     lines.append("## 5. 选购平台对比")
     lines.append("")
-    lines.append("| 平台 | 本次占比 | 默认占比 |")
-    lines.append("|---|---:|---:|")
-    for name, value in (result.get("platformWeights") or {}).items():
-        lines.append("| %s | %.0f%% | %.0f%% |" % (
-            name, value * 100, DEFAULT_PLATFORM_WEIGHTS.get(name, 0) * 100,
-        ))
+    lines.append("| 平台 | 本次报价数 |")
+    lines.append("|---|---:|")
+    price_counts = {}
+    for s in (result.get("dataPlatforms") or []):
+        if s.get("type") == "价格平台":
+            price_counts[s.get("name")] = s.get("offerCount") or 0
+    for name in PRICE_PLATFORMS:
+        lines.append("| %s | %d |" % (name, price_counts.get(name, 0)))
     lines.append("")
-    quota = result.get("searchQuota") or {}
-    quota_text = "、".join("%s %d 条" % (k, v) for k, v in (quota.get("quota") or {}).items())
-    lines.append("**搜索规则**：平台占比表示实际从该平台选购商品的比例，同时也是搜索采样规则——按占比分配各平台的候选报价采集量，本次目标共 %d 条：%s。用户常用拼多多可调至 50%%，京东会员可提高京东占比；占比不参与商品评分，实际价格以平台页面为准。" % (quota.get("sampleSize") or 10, quota_text))
+    lines.append("**搜索规则**：京东、淘宝、拼多多、抖音、唯品会、得物六大平台全覆盖，能搜到即纳入；未取得报价的平台在报告说明原因。另用慢慢买做全网比价与历史价交叉核验。实际价格以平台页面为准。")
     lines.append("")
 
     source_rows = [r for r in rows if r.get("reviewSources")]
@@ -1459,7 +1424,7 @@ a:hover{color:var(--accent)}
     DIM_COLORS = [("#0e6f5c", "#fff"), ("#2f6f8f", "#fff"), ("#8a6fb0", "#fff"),
                   ("#c08a3e", "#fff"), ("#5b8c5a", "#fff"), ("#b0654a", "#fff"), ("#7d8a3f", "#fff")]
     PLATFORM_COLOR_MAP = {"京东": "#a5281b", "淘宝": "#c2570d", "天猫": "#c2570d", "拼多多": "#a52a20",
-                          "抖音": "#4a3b6b", "苏宁": "#4a6fa5", "唯品会": "#8f4a78", "得物": "#0a9fd8"}
+                          "抖音": "#4a3b6b", "唯品会": "#8f4a78", "得物": "#0a9fd8"}
     PLATFORM_FALLBACK = ["#5d7a6a", "#7a6a5d", "#5d6a7a", "#6a5d7a", "#4a5d6a"]
 
     def render_table(headers, rows, row_classes=None):
@@ -1611,25 +1576,19 @@ a:hover{color:var(--accent)}
     )
     out.append('</div>')
 
-    # 5. 选购平台对比
+    # 5. 选购平台对比（六平台全覆盖）
     out.append("<h2><span class=\"no\">5</span>选购平台对比</h2>")
-    pw_items = []
-    for i, (name, value) in enumerate((result.get("platformWeights") or {}).items()):
-        color = PLATFORM_COLOR_MAP.get(name) or PLATFORM_FALLBACK[i % len(PLATFORM_FALLBACK)]
-        pw_items.append((name, value, color, "#fff"))
-    if pw_items:
-        stack_bar(pw_items)
-        legend(pw_items)
+    price_counts = {}
+    for s in (result.get("dataPlatforms") or []):
+        if s.get("type") == "价格平台":
+            price_counts[s.get("name")] = s.get("offerCount") or 0
     out.append('<div class="tw">')
     render_table(
-        ["平台", "本次占比", "默认占比"],
-        [[h(name), '<span class="num">%.0f%%</span>' % (value * 100), '<span class="num">%.0f%%</span>' % (DEFAULT_PLATFORM_WEIGHTS.get(name, 0) * 100)]
-         for name, value in (result.get("platformWeights") or {}).items()],
+        ["平台", "本次报价数"],
+        [[h(name), price_counts.get(name, 0)] for name in PRICE_PLATFORMS],
     )
     out.append('</div>')
-    quota = result.get("searchQuota") or {}
-    quota_text = "、".join("%s %d 条" % (h(k), v) for k, v in (quota.get("quota") or {}).items())
-    out.append('<p class="note"><b>搜索规则</b>：平台占比即实际从该平台选购商品的比例，同时决定搜索采样量——按占比分配各平台候选报价，本次目标共 %d 条：%s。常用拼多多可调至 50%%，京东会员可提高京东占比；占比不参与商品评分，实际价格以平台页面为准。</p>' % (quota.get("sampleSize") or 10, quota_text))
+    out.append('<p class="note"><b>搜索规则</b>：京东、淘宝、拼多多、抖音、唯品会、得物六大平台全覆盖，能搜到即纳入；未取得报价的平台在报告说明原因。另用慢慢买做全网比价与历史价交叉核验。实际价格以平台页面为准。</p>')
 
     # 7. 评测资料来源
     source_rows = [r for r in rows if r.get("reviewSources")]
@@ -1660,7 +1619,6 @@ def main():
     parser.add_argument("--template", action="store_true", help="Print the input template")
     parser.add_argument("--profile", default=None, choices=sorted(PROFILES.keys()))
     parser.add_argument("--weights", help="Inline JSON object overriding selected weights")
-    parser.add_argument("--platform-weights", help="Inline JSON object overriding platform purchase shares")
     parser.add_argument("--format", choices=["json", "md", "html"], default="json")
     parser.add_argument("--out", help="Write output to a file")
     parser.add_argument("--lcc", action="store_true", help="Enable life-cycle cost calculation")
@@ -1722,19 +1680,6 @@ def main():
         custom_weights = payload.get("weights")
     weights, notes = resolve_weights(profile, custom_weights)
 
-    custom_platform_weights = None
-    if args.platform_weights:
-        try:
-            custom_platform_weights = json.loads(args.platform_weights)
-        except Exception as exc:
-            print("ERROR: cannot parse --platform-weights: %s" % exc, file=sys.stderr)
-            return 2
-    else:
-        custom_platform_weights = payload.get("platformWeights")
-    platform_weights, platform_notes = resolve_platform_weights(custom_platform_weights)
-    notes.extend(platform_notes)
-    search_quota = build_search_quota(platform_weights, payload.get("platformSampleSize"))
-
     lcc_cfg = dict(payload.get("lcc") or {})
     if args.lcc:
         lcc_cfg["enabled"] = True
@@ -1791,8 +1736,6 @@ def main():
         "weights": weights,
         "notes": notes,
         "dataPlatforms": build_data_platforms(payload, rows),
-        "platformWeights": platform_weights,
-        "searchQuota": search_quota,
         "comparability": {
             "mainUnit": main_unit,
             "groupSizes": {u: len(v) for u, v in groups.items()},
