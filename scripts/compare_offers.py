@@ -1645,7 +1645,7 @@ a:hover{color:var(--accent)}
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Multi-criteria procurement price comparison")
+    parser = argparse.ArgumentParser(description="Multi-criteria price comparison")
     parser.add_argument("--data", help="JSON file path or inline JSON")
     parser.add_argument("--template", action="store_true", help="Print the input template")
     parser.add_argument("--profile", default=None, choices=sorted(PROFILES.keys()))
