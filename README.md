@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.6%2B-blue.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-3.0.0-9cf.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.1.0-9cf.svg)](CHANGELOG.md)
 
 这是一个**独立、可复用**的选品与比价 Skill，不依赖任何专家人设，可被任何支持 `SKILL.md` 协议的 AI Agent（WorkBuddy / CodeBuddy / Claude 等）加载调用。核心计算脚本只用 Python 标准库，无第三方依赖，结果可复现、可审计。
 
@@ -27,7 +27,7 @@
 ## 它做什么
 
 - **需求澄清（Grilling）**：先追问购买目的、适用场景、预算、硬性条件等维度，把模糊需求收敛成可执行选品参数。
-- **选品**：从什么值得买、哔哩哔哩、小红书、知乎筛选候选短名单 + 推荐理由。
+- **选品**：从什么值得买、哔哩哔哩、小红书、抖音、得物、知乎筛选候选短名单 + 推荐理由。
 - **口径七查**：规格、单位、购买门槛、优惠确权、数据时点、异常低价、同款一致，任一不过先降级或排除。
 - **短名单 Top-N**：按口碑销量分粗筛，默认前 10 名进入精排。
 - **七维精排**：价格 / 品质 / 口碑销量 / 售后 / 时效 / 风险 / 可持续，加权总分 + TOPSIS 交叉验证 + 敏感性分析。
@@ -145,6 +145,7 @@ python scripts/compare_offers.py --data input.json --format json --out result.js
 | 拼多多 | 20% |
 | 抖音 | 20% |
 | 唯品会 | 0%（可选） |
+| 得物 | 0%（可选） |
 
 ## 测试
 

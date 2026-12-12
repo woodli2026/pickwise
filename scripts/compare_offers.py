@@ -42,7 +42,7 @@ PROFILES = {
     "office":       [0.28, 0.25, 0.12, 0.15, 0.10, 0.07, 0.03],
 }
 
-DEFAULT_PLATFORM_WEIGHTS = {"京东": 0.30, "淘宝": 0.30, "拼多多": 0.20, "抖音": 0.20, "唯品会": 0.0}
+DEFAULT_PLATFORM_WEIGHTS = {"京东": 0.30, "淘宝": 0.30, "拼多多": 0.20, "抖音": 0.20, "唯品会": 0.0, "得物": 0.0}
 
 RESTRICTED_CATEGORY_TOKENS = [
     "处方药", "非处方药", "药品", "医用", "医疗器械", "血糖仪", "血压计", "胰岛素", "疫苗",
@@ -305,6 +305,14 @@ def parse_spec(spec, explicit_qty=None, explicit_unit=None):
     if not s:
         return None, None
 
+    # 存储容量（GB/MB/TB/KB）是数码产品的规格标识，不是质量单位。
+    # 若不提前拦截，正则会把 "256GB" 中的 G 当成克（g），得出错误的单位价。
+    # 此类规格归一为计数单位「台」；needQty 仍参与单位价分母。
+    _has_storage = re.search(r"\d\s*(?:TB|GB|MB|KB)(?![A-Za-z])", s, re.I)
+    _has_weight_or_volume = re.search(r"(?:ml|毫升|升|克|kg|千克|公斤|斤)", s, re.I)
+    if _has_storage and not _has_weight_or_volume:
+        return 1.0, "台"
+
     patterns = [
         (r"(\d+(?:\.\d+)?)\s*(?:ml|毫升|l|升|g|克|kg|千克|公斤)\s*[x×*]\s*(\d+)", "val_count"),
         (r"(\d+)\s*(?:瓶|包|盒|袋|罐|箱|提|件|筒|支)\s*装\s*(\d+(?:\.\d+)?)\s*(ml|毫升|l|升|g|克|kg|千克|公斤)", "count_val"),
@@ -388,6 +396,8 @@ def platform_key(name):
         return "抖音"
     if "唯品会" in text:
         return "唯品会"
+    if "得物" in text or "dewu" in text.lower() or "poizon" in text.lower():
+        return "得物"
     return text.strip() or "其他"
 
 
@@ -1449,7 +1459,7 @@ a:hover{color:var(--accent)}
     DIM_COLORS = [("#0e6f5c", "#fff"), ("#2f6f8f", "#fff"), ("#8a6fb0", "#fff"),
                   ("#c08a3e", "#fff"), ("#5b8c5a", "#fff"), ("#b0654a", "#fff"), ("#7d8a3f", "#fff")]
     PLATFORM_COLOR_MAP = {"京东": "#a5281b", "淘宝": "#c2570d", "天猫": "#c2570d", "拼多多": "#a52a20",
-                          "抖音": "#4a3b6b", "苏宁": "#4a6fa5", "唯品会": "#8f4a78"}
+                          "抖音": "#4a3b6b", "苏宁": "#4a6fa5", "唯品会": "#8f4a78", "得物": "#0a9fd8"}
     PLATFORM_FALLBACK = ["#5d7a6a", "#7a6a5d", "#5d6a7a", "#6a5d7a", "#4a5d6a"]
 
     def render_table(headers, rows, row_classes=None):
@@ -1729,10 +1739,17 @@ def main():
     if args.lcc:
         lcc_cfg["enabled"] = True
 
+    # 顶层 reviewSources 作为所有 offer 的默认评测证据源：
+    # 单条 offer 未自带 reviewSources 时继承顶层，已自带则优先用自身的。
+    # 修复此前"评测源写在顶层被忽略、第 6 节评测资料来源缺失"的问题。
+    top_review_sources = payload.get("reviewSources") or []
     rows = []
     for raw in payload["offers"]:
         if not isinstance(raw, dict):
             continue
+        if top_review_sources and not raw.get("reviewSources"):
+            raw = dict(raw)
+            raw["reviewSources"] = top_review_sources
         prepared = prepare_offer(raw, as_of, lcc_cfg, category)
         if prepared is not None:
             rows.append(prepared)
